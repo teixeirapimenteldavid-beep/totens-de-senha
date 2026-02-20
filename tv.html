@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Painel NOC - Chamados Totem</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
+
+<style>
+@keyframes piscar {
+  0%, 50%, 100% { opacity: 1; }
+  25%, 75% { opacity: 0; }
+}
+
+/* BOLINHAS DE ALERTA */
+.bolinha-alerta {
+  width: 10px; height: 10px; border-radius: 9999px; background-color: red; animation: piscar 1s infinite; display: inline-block;
+}
+.bolinha-amarela {
+  width: 10px; height: 10px; border-radius: 9999px; background-color: yellow; display: inline-block;
+}
+.bolinha-verde {
+  width: 10px; height: 10px; border-radius: 9999px; background-color: limegreen; display: inline-block;
+}
+
+/* DIAS ABERTOS */
+.dias-aberto {
+  font-weight: bold;
+  font-size: 1.1rem;
+  color: #FFD700;
+  margin-left: 4px;
+}
+
+/* CARDS DAS LOJAS */
+.card-loja {
+  min-height: 70px;
+  padding: 8px;
+}
+
+/* NUMERO DO CHAMADO */
+.numero-chamado {
+  font-weight: bold;
+  font-size: 0.9rem;
+}
+
+/* NOME DAS LOJAS */
+.nome-loja {
+  font-weight: bold;
+  font-size: 1.1rem;
+  color: #1E90FF;
+  margin-bottom: 4px;
+}
+
+/* SCROLL CASO MUITOS CHAMADOS */
+#containerLojas {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+</style>
+</head>
+
+<body class="bg-black text-white p-2 max-w-screen-lg mx-auto">
+
+<!-- TOPO COM RELÓGIO -->
+<div class="flex flex-col sm:flex-row justify-between items-center mb-2">
+  <h1 class="text-lg sm:text-xl font-bold mb-1 sm:mb-0">Painel NOC - Totem de Senhas</h1>
+  <div id="relogio" class="text-xs sm:text-sm font-bold"></div>
+</div>
+
+<!-- BOTÕES -->
+<div class="flex gap-2 mb-2 text-xs">
+  <button onclick="abrirModal()" class="bg-blue-600 p-1 rounded">Adicionar Chamado</button>
+  <button onclick="exportarCSV()" class="bg-yellow-500 text-black p-1 rounded">Exportar CSV</button>
+</div>
+
+<!-- CARDS DE RESUMO -->
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 mb-2 text-center text-xs">
+  <div class="bg-blue-600 p-1 rounded">
+    <p>Total</p>
+    <p id="total" class="font-bold text-sm">0</p>
+  </div>
+  <div class="bg-red-700 p-1 rounded">
+    <p>SLA > 5 dias</p>
+    <p id="sla" class="font-bold text-sm">0</p>
+  </div>
+  <div class="bg-yellow-500 p-1 rounded">
+    <p>Em Andamento</p>
+    <p id="andamento" class="font-bold text-sm">0</p>
+  </div>
+  <div class="bg-green-600 p-1 rounded">
+    <p>Finalizados</p>
+    <p id="finalizados" class="font-bold text-sm">0</p>
+  </div>
+</div>
+
+<!-- CARDS DE LOJAS -->
+<div id="containerLojas" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2"></div>
+
+<!-- MODAL DE ADICIONAR/EDITAR -->
+<div id="modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center">
+  <div class="bg-gray-800 p-4 rounded w-80">
+    <h2 class="font-bold mb-2 text-center">Adicionar/Editar Chamado</h2>
+    <input id="lojaInput" placeholder="Loja" class="w-full mb-2 p-1 rounded text-black"/>
+    <input id="numeroInput" placeholder="Número do Chamado" class="w-full mb-2 p-1 rounded text-black"/>
+    <select id="statusInput" class="w-full mb-2 p-1 rounded text-black">
+      <option>Aberto</option>
+      <option>Em Andamento</option>
+      <option>Finalizado</option>
+    </select>
+    <input id="dataInput" type="date" class="w-full mb-2 p-1 rounded text-black"/>
+    <div class="flex justify-end gap-1">
+      <button onclick="salvarChamado()" class="bg-green-600 p-1 rounded text-xs">Salvar</button>
+      <button onclick="fecharModal()" class="bg-red-600 p-1 rounded text-xs">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let chamados = JSON.parse(localStorage.getItem("chamadosTotem")) || [];
+
+// ===== RELÓGIO =====
+function atualizarRelogio() {
+  let agora = new Date();
+  document.getElementById("relogio").innerText =
+    agora.toLocaleDateString("pt-BR") + " " +
+    agora.toLocaleTimeString("pt-BR");
+}
+setInterval(atualizarRelogio, 1000);
+atualizarRelogio();
+
+// ===== CÁLCULO DIAS =====
+function calcularDias(data) {
+  let hoje = new Date();
+  let abertura = new Date(data);
+  let diff = hoje - abertura;
+  return Math.floor(diff / (1000 * 60 * 60 * 24));
+}
+
+// ===== CARREGAR PAINEL =====
+function carregarPainel() {
+  const container = document.getElementById("containerLojas");
+  const lojasMap = {};
+  let total = 0, sla = 0, andamento = 0, finalizados = 0;
+
+  chamados.forEach(c => {
+    if (!lojasMap[c.loja]) lojasMap[c.loja] = [];
+    lojasMap[c.loja].push(c);
+
+    total++;
+    if (c.status === "Em Andamento") andamento++;
+    if (c.status === "Finalizado") finalizados++;
+    const dias = calcularDias(c.data);
+    if (dias > 5 && c.status !== "Finalizado") sla++;
+  });
+
+  document.getElementById("total").innerText = total;
+  document.getElementById("sla").innerText = sla;
+  document.getElementById("andamento").innerText = andamento;
+  document.getElementById("finalizados").innerText = finalizados;
+
+  let html = '';
+  Object.keys(lojasMap).forEach(loja => {
+    const lista = lojasMap[loja];
+    let chamadosHTML = '';
+
+    lista.forEach(c => {
+      const dias = calcularDias(c.data);
+      let alerta = '';
+
+      if (c.status === "Finalizado") {
+        alerta = `<span class="bolinha-verde"></span>`;
+      } else if (dias > 5) {
+        alerta = `<span class="bolinha-alerta"></span>`;
+      } else {
+        alerta = `<span class="bolinha-amarela"></span>`;
+      }
+
+      chamadosHTML += `
+        <div class="flex justify-between items-center mb-1 text-xs">
+          <span class="numero-chamado">${c.numero}</span>
+          <span class="dias-aberto">${dias} dias</span>
+          <span>${alerta}</span>
+        </div>`;
+    });
+
+    html += `
+      <div class="bg-gray-900 rounded shadow card-loja text-xs p-2">
+        <div class="nome-loja">${loja}</div>
+        <div>${chamadosHTML}</div>
+      </div>`;
+  });
+
+  container.innerHTML = html;
+}
+
+// Atualizar painel automaticamente a cada 5 segundos
+setInterval(carregarPainel, 5000);
+
+// ===== MODAL =====
+function abrirModal() { document.getElementById("modal").classList.remove("hidden"); }
+function fecharModal() { document.getElementById("modal").classList.add("hidden"); }
+
+// ===== SALVAR CHAMADO =====
+function salvarChamado() {
+  const loja = document.getElementById("lojaInput").value;
+  const numero = document.getElementById("numeroInput").value;
+  const status = document.getElementById("statusInput").value;
+  const data = document.getElementById("dataInput").value;
+
+  if (!loja || !numero || !data) return alert("Preencha todos os campos!");
+
+  const index = chamados.findIndex(c => c.numero === numero);
+  if (index >= 0) {
+    chamados[index] = { loja, numero, status, data };
+  } else {
+    chamados.push({ loja, numero, status, data });
+  }
+
+  localStorage.setItem("chamadosTotem", JSON.stringify(chamados));
+  carregarPainel();
+  fecharModal();
+}
+
+// ===== EXPORTAR CSV =====
+function exportarCSV() {
+  let csv = "Loja,Número,Status,Data,Dias Abertos\n";
+  chamados.forEach(c => {
+    const dias = calcularDias(c.data);
+    csv += `${c.loja},${c.numero},${c.status},${c.data},${dias}\n`;
+  });
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "chamados_totem.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ===== EVENTO STORAGE =====
+window.addEventListener("storage", function(event) {
+  if (event.key === "chamadosTotem") {
+    chamados = JSON.parse(event.newValue) || [];
+    carregarPainel();
+  }
+});
+
+carregarPainel();
+</script>
+
+</body>
+</html>
